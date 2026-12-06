@@ -240,7 +240,8 @@ export default function App(){
  const testCtx=test.getContext('2d',{willReadFrequently:true})!;
  let best={family:'Arial',weight:400,fontSize:Math.max(8,d.height),scaleX:1,score:Infinity,top:0};
  const measure=document.createElement('canvas').getContext('2d')!;
- for(const family of candidateFonts)for(const weight of [400,500,600,700]){
+ // Never infer bold from noisy screenshot pixels. Bold is user-controlled.
+ for(const family of candidateFonts)for(const weight of [400]){
   for(const factor of [.9,1,1.1,1.2,1.35]){
    const fontSize=Math.max(6,d.height*factor);
    measure.font=`${weight} ${fontSize}px "${family}"`;
@@ -269,12 +270,13 @@ export default function App(){
    if(score<best.score)best={family,weight,fontSize,scaleX,score,top};
   }
  }
- const t=new IText(replacementText??d.text,{left:d.left,top:d.top-best.fontSize*.18,fontFamily:best.family,fontWeight:best.weight,fontSize:best.fontSize,fill:appearance.foreground,stroke:undefined,strokeWidth:0,paintFirst:'fill',editable:true,scaleX:best.scaleX});
- setMessage('Matched original text against font shapes and stroke weights. Fine-tune if needed.');
+ const t=new IText(replacementText??d.text,{left:d.left,top:d.top-best.fontSize*.18,fontFamily:best.family,fontWeight:'normal',fontSize:best.fontSize,fill:appearance.foreground,stroke:undefined,strokeWidth:0,paintFirst:'fill',editable:true,scaleX:best.scaleX});
+ setMessage('Matched regular-weight text shape. Bold is applied only when you request it.');
  c.add(t);c.setActiveObject(t);c.requestRenderAll();setSelected(t);setValue(t.text||'');save();return t;
  }
  async function applySentenceEdit(d:Detection,nextText:string){
   const diff=changedSpan(d.text,nextText);
+  // Applying an unchanged OCR sentence must never redraw its original pixels.
   if(!diff){setPendingRegion(null);setMessage('No changes made. Original pixels preserved.');return}
   const original=diff.oldText;
   // Preserve all untouched words as original image pixels. We only cover and
