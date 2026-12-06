@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Canvas,FabricImage,IText,Rect,FabricObject} from 'fabric';
 import {createWorker} from 'tesseract.js';
 import {reconstructGlyphs} from './glyphReconstruction';
+import {changedSpan,spanBounds} from './textEditDiff';
 import {Upload,ScanText,Type,Download,Undo2,Redo2,Trash2,ImagePlus,Eye,EyeOff} from 'lucide-react';
 type Detection={text:string;left:number;top:number;width:number;height:number};
 export default function App(){
@@ -272,6 +273,36 @@ export default function App(){
  setMessage('Matched original text against font shapes and stroke weights. Fine-tune if needed.');
  c.add(t);c.setActiveObject(t);c.requestRenderAll();setSelected(t);setValue(t.text||'');save();return t;
  }
+ async function applySentenceEdit(d:Detection,nextText:string){
+  const diff=changedSpan(d.text,nextText);
+  if(!diff){setPendingRegion(null);setMessage('No changes made. Original pixels preserved.');return}
+  const original=diff.oldText;
+  // Preserve all untouched words as original image pixels. We only cover and
+  // redraw the modified span, not the whole OCR line.
+  if(original.trim().length){
+   const bounds=spanBounds(d.text,diff.start,diff.end,d.width);
+   const segment:Detection={text:original,left:d.left+bounds.left,top:d.top,width:bounds.width,height:d.height};
+   const layer=await createReplacement(segment,diff.newText);
+   if(layer instanceof IText){
+    // Keep edits within the original slot when possible to avoid overwriting
+    // adjacent original words. Longer edits may need manual repositioning.
+    const maxWidth=Math.max(bounds.width,Math.min(d.width-bounds.left,bounds.width*1.25));
+    if(layer.width*layer.scaleX>maxWidth&&layer.width>0)layer.set({scaleX:maxWidth/layer.width});
+    layer.setCoords();editor.current?.requestRenderAll();
+   }
+   setMessage('Only changed text replaced. Other words remain original pixels. Select the replacement to style it.');
+  }else{
+   // Insertions do not erase any original letters. They are editable overlays
+   // and may require manual positioning if there is insufficient whitespace.
+   const bounds=spanBounds(d.text,diff.start,diff.start,d.width);
+   const c=editor.current!;
+   const t=new IText(diff.newText,{left:d.left+bounds.left,top:d.top-d.height*.1,fontFamily:'Arial',fontSize:Math.max(8,d.height),fill:'#000000',fontWeight:'normal',editable:true});
+   c.add(t);c.setActiveObject(t);c.requestRenderAll();setSelected(t);setValue(t.text||'');save();
+   setMessage('New text inserted without erasing surrounding words. Adjust its position if it overlaps.');
+  }
+  editor.current?.getObjects().filter(o=>o instanceof Rect&&(o as Rect & {ocrDetection?:Detection}).ocrDetection===d).forEach(o=>editor.current?.remove(o));
+  setPendingRegion(null);
+ }
  function styleRange(property:'fontWeight'|'fontStyle'|'underline'){
   if(!selected)return;
   const input=editTextarea.current;
@@ -373,7 +404,7 @@ export default function App(){
  <section className="bottom-editor">
  <nav className="toolstrip"><button onClick={()=>fileInput.current?.click()}><Upload size={19}/>Image</button><button onClick={detect} disabled={!loaded||busy}><ScanText size={19}/>Detect</button><button onClick={()=>addText()} disabled={!loaded}><Type size={19}/>Add text</button><button onClick={()=>restore(indexRef.current-1)} disabled={historyIndex<=0}><Undo2 size={19}/>Undo</button><button onClick={()=>restore(indexRef.current+1)} disabled={historyIndex>=history.length-1}><Redo2 size={19}/>Redo</button><button onClick={remove} disabled={!selected}><Trash2 size={19}/>Delete</button></nav>
  <nav className="panel-tabs">{(['font','style','position','tools'] as const).map(p=><button key={p} className={panel===p?'active':''} onClick={()=>setPanel(p)}>{p==='font'?'Font':p==='style'?'Style':p==='position'?'Position':'More tools'}</button>)}</nav>
- {pendingRegion&&!selected&&<div className="editing-panel"><div className="text-editor"><textarea rows={2} aria-label="Replacement text" value={value} onChange={e=>setValue(e.target.value)}/><button className="primary" onClick={()=>{const d=pendingRegion;if(!d)return;if(value===d.text){setPendingRegion(null);setMessage('No changes made. Original image preserved.');return}setBusy(true);void createReplacement(d,value).then(()=>{editor.current?.getObjects().filter(o=>o instanceof Rect&&(o as Rect & {ocrDetection?:Detection}).ocrDetection===d).forEach(o=>editor.current?.remove(o));setPendingRegion(null)}).catch(e=>setMessage('Replacement failed: '+String(e))).finally(()=>setBusy(false))}}>Apply</button><button onClick={()=>{setPendingRegion(null);setMessage('Selection cancelled. Original image preserved.')}}>Cancel</button></div><label className="editor-hint"><input type="checkbox" checked={editableReplacement} onChange={e=>setEditableReplacement(e.target.checked)}/> Editable text (supports bold/italic for individual words). Uncheck to try original-pixel glyph reconstruction.</label><p className="editor-hint">The original pixels stay unchanged until Apply. Exact styling of new letters is not guaranteed.</p></div>}
+ {pendingRegion&&!selected&&<div className="editing-panel"><div className="text-editor"><textarea rows={2} aria-label="Replacement text" value={value} onChange={e=>setValue(e.target.value)}/><button className="primary" onClick={()=>{const d=pendingRegion;if(!d)return;if(value===d.text){setPendingRegion(null);setMessage('No changes made. Original image preserved.');return}setBusy(true);void applySentenceEdit(d,value).catch(e=>setMessage('Replacement failed: '+String(e))).finally(()=>setBusy(false))}}>Apply</button><button onClick={()=>{setPendingRegion(null);setMessage('Selection cancelled. Original image preserved.')}}>Cancel</button></div><label className="editor-hint"><input type="checkbox" checked={editableReplacement} onChange={e=>setEditableReplacement(e.target.checked)}/> Editable text (supports bold/italic for individual words). Uncheck to try original-pixel glyph reconstruction.</label><p className="editor-hint">Only changed words are redrawn; unchanged words remain original pixels. Added words may need positioning. Highlight replacement text after Apply to make it bold.</p></div>}
  {selected?<div className="editing-panel">
  <div className="text-editor"><textarea ref={editTextarea} rows={2} aria-label="Edit selected text" value={value} onSelect={e=>setTextRange({start:e.currentTarget.selectionStart,end:e.currentTarget.selectionEnd})} onChange={e=>{setValue(e.target.value);update({text:e.target.value})}}/><button className="primary" onClick={()=>{editor.current?.discardActiveObject();editor.current?.requestRenderAll()}}>Done ✓</button></div>
  {panel==='font'&&<><div className="category-tabs">{['All','Sans','Serif','Display','Mono'].map(cat=><button key={cat} className={fontCategory===cat?'active':''} onClick={()=>setFontCategory(cat)}>{cat}</button>)}</div><div className="font-grid">{fontChoices.map(f=><button key={f} className={font===f?'chosen':''} onClick={()=>{setFont(f);update({fontFamily:f})}}><span style={{fontFamily:f}}>{f}</span><small style={{fontFamily:f}}>Aa Bb 0123456789</small></button>)}</div></>}
