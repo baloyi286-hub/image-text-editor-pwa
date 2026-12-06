@@ -9,7 +9,12 @@ import {Upload,ScanText,Type,Download,Undo2,Redo2,Trash2,ImagePlus,Eye,EyeOff} f
 type Detection={text:string;left:number;top:number;width:number;height:number};
 export default function App(){
  const element=useRef<HTMLCanvasElement>(null),editor=useRef<Canvas|null>(null),source=useRef<HTMLImageElement|null>(null),fileInput=useRef<HTMLInputElement>(null),canvasWrap=useRef<HTMLDivElement>(null);
- const fitCanvas=()=>{const c=editor.current,wrap=canvasWrap.current;if(!c||!wrap||!source.current)return;const availableWidth=Math.max(100,wrap.clientWidth-20),availableHeight=Math.max(180,wrap.clientHeight-20);const scale=Math.min(1,availableWidth/c.width,availableHeight/c.height);c.setDimensions({width:Math.max(1,Math.round(c.width*scale)),height:Math.max(1,Math.round(c.height*scale))},{cssOnly:true});c.calcOffset();};
+ const zoomRef=useRef(1);
+ const [zoomLevel,setZoomLevel]=useState(1);
+ const pinchRef=useRef<{distance:number;zoom:number;midX:number;midY:number;scrollX:number;scrollY:number}|null>(null);
+ const fitCanvas=()=>{const c=editor.current,wrap=canvasWrap.current;if(!c||!wrap||!source.current)return;const availableWidth=Math.max(100,wrap.clientWidth-20),availableHeight=Math.max(180,wrap.clientHeight-20);const base=Math.min(1,availableWidth/c.width,availableHeight/c.height);const scale=base*zoomRef.current;c.setDimensions({width:Math.max(1,Math.round(c.width*scale)),height:Math.max(1,Math.round(c.height*scale))},{cssOnly:true});c.calcOffset();};
+ const setCanvasZoom=(next:number)=>{zoomRef.current=Math.min(5,Math.max(1,next));setZoomLevel(zoomRef.current);fitCanvas();};
+
  const editTextarea=useRef<HTMLTextAreaElement>(null);
  const [textRange,setTextRange]=useState<{start:number;end:number}>({start:0,end:0});
  const [editableReplacement,setEditableReplacement]=useState(true);
@@ -27,11 +32,35 @@ export default function App(){
  useEffect(()=>{if(!element.current)return;const c=new Canvas(element.current,{width:960,height:540,backgroundColor:'#202c28',preserveObjectStacking:true,enableRetinaScaling:false});editor.current=c;
  const sync=()=>{const o=c.getActiveObject();if(o instanceof IText){setSelected(o);setValue(o.text||'');setColor(typeof o.fill==='string'?o.fill:'#ffffff');setFont(o.fontFamily||'Arial');setSize(o.fontSize||36);setOpacity(Math.round((o.opacity||1)*100));setAngle(o.angle||0);setStrokeColor(typeof o.stroke==='string'?o.stroke:'#000000');setStrokeSize(o.strokeWidth||0);setSpacing(o.charSpacing||0);setPanel('font')}else setSelected(null)};
  const resizeObserver=new ResizeObserver(()=>fitCanvas());if(canvasWrap.current)resizeObserver.observe(canvasWrap.current);
+ // Native non-passive touch listeners prevent Safari page zoom while pinching
+ // inside the image. Fabric keeps its internal coordinates unchanged.
+ const wrap=canvasWrap.current;
+ const distance=(a:Touch,b:Touch)=>Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);
+ const onTouchStart=(e:TouchEvent)=>{if(e.touches.length!==2||!source.current||!wrap)return;
+  const a=e.touches[0],b=e.touches[1],rect=wrap.getBoundingClientRect();
+  pinchRef.current={distance:distance(a,b),zoom:zoomRef.current,midX:(a.clientX+b.clientX)/2-rect.left,midY:(a.clientY+b.clientY)/2-rect.top,scrollX:wrap.scrollLeft,scrollY:wrap.scrollTop};
+  e.preventDefault();
+ };
+ const onTouchMove=(e:TouchEvent)=>{const p=pinchRef.current;if(!p||e.touches.length!==2||!wrap)return;
+  e.preventDefault();
+  const a=e.touches[0],b=e.touches[1],rect=wrap.getBoundingClientRect();
+  const next=Math.min(5,Math.max(1,p.zoom*distance(a,b)/Math.max(1,p.distance)));
+  const ratio=next/p.zoom;
+  const midX=(a.clientX+b.clientX)/2-rect.left,midY=(a.clientY+b.clientY)/2-rect.top;
+  setCanvasZoom(next);
+  wrap.scrollLeft=(p.scrollX+p.midX)*ratio-midX;
+  wrap.scrollTop=(p.scrollY+p.midY)*ratio-midY;
+ };
+ const onTouchEnd=(e:TouchEvent)=>{if(e.touches.length<2)pinchRef.current=null};
+ wrap?.addEventListener('touchstart',onTouchStart,{passive:false});
+ wrap?.addEventListener('touchmove',onTouchMove,{passive:false});
+ wrap?.addEventListener('touchend',onTouchEnd);
+ wrap?.addEventListener('touchcancel',onTouchEnd);
  c.on('selection:created',sync);c.on('selection:updated',sync);c.on('selection:cleared',sync);
  c.on('mouse:down',event=>{const target=event.target;if(target instanceof Rect && (target as Rect & {ocrText?:string}).ocrText){const region=target as Rect & {ocrText?:string;ocrDetection?:Detection};if(!region.ocrDetection)return;const detection=region.ocrDetection;setPendingRegion(detection);setValue(detection.text);setSelected(null);setMessage('Original text preserved. Edit below, then apply the replacement only when ready.');}});
  c.on('mouse:dblclick',event=>{const target=event.target;if(target instanceof IText){c.setActiveObject(target);target.enterEditing();target.selectAll();target.hiddenTextarea?.focus();c.requestRenderAll()}});
  const changed=()=>save();c.on('object:modified',changed);c.on('text:changed',changed);c.on('object:added',changed);c.on('object:removed',changed);
- return()=>{resizeObserver.disconnect();editor.current=null;void c.dispose()}},[]);
+ return()=>{resizeObserver.disconnect();wrap?.removeEventListener('touchstart',onTouchStart);wrap?.removeEventListener('touchmove',onTouchMove);wrap?.removeEventListener('touchend',onTouchEnd);wrap?.removeEventListener('touchcancel',onTouchEnd);editor.current=null;void c.dispose()}},[]);
  function save(){const c=editor.current;if(!c||restoring.current)return;const snapshot=JSON.stringify(c.toJSON());if(historyRef.current[indexRef.current]===snapshot)return;const next=[...historyRef.current.slice(0,indexRef.current+1),snapshot].slice(-35);historyRef.current=next;indexRef.current=next.length-1;setHistory(next);setHistoryIndex(indexRef.current)}
  async function restore(i:number){const c=editor.current;if(!c||i<0||i>=historyRef.current.length)return;restoring.current=true;await c.loadFromJSON(historyRef.current[i]);c.renderAll();indexRef.current=i;setHistoryIndex(i);setSelected(null);restoring.current=false}
  function update(props:Partial<IText>){if(!selected)return;selected.set(props);selected.setCoords();editor.current?.requestRenderAll();save()}
@@ -68,7 +97,7 @@ export default function App(){
    c.sendObjectToBack(background);
    source.current=img;
    c.requestRenderAll();
-   setLoaded(true);setPendingRegion(null);setSelected(null);
+   zoomRef.current=1;setZoomLevel(1);setLoaded(true);setPendingRegion(null);setSelected(null);
    setShowOriginal(true);
    historyRef.current=[];indexRef.current=-1;save();
    requestAnimationFrame(()=>{fitCanvas();c.requestRenderAll()});
@@ -414,8 +443,8 @@ export default function App(){
  <header><div className="brand"><span className="logo">T<span>.</span></span><div><strong>PixelType</strong><small>IMAGE TEXT STUDIO</small></div></div><div className="header-actions"><button onClick={()=>fileInput.current?.click()}><ImagePlus size={17}/> <span className="desktop-label">New image</span></button><button className="primary" onClick={exportImage} disabled={!loaded}><Download size={17}/> Export</button></div></header>
  <div className="workspace">
  <main className="stage"><div className="stagebar"><span>{loaded?'EDIT IMAGE':'CANVAS'}</span><span>{loaded?editor.current?.width+' × '+editor.current?.height+' px':'Original quality preserved'}</span></div><div className="upload-feedback" role="status" aria-live="polite">{busy?'⏳ ':loaded?'✓ ':'ⓘ '}{message}</div>
- <div className="canvas-wrap" ref={canvasWrap}>{!loaded&&<div className="empty"><div className="empty-icon"><ImagePlus size={40}/></div><h1>Edit text. Keep the look.</h1><p>Upload an image, tap detected text, then adjust the font and style using the tools below.</p><button className="primary big" onClick={()=>fileInput.current?.click()}><Upload size={19}/> Choose an image</button><p className="hint">PNG · JPG · WebP</p></div>}<div className={loaded?'canvas-visible':'canvas-hidden'}><canvas ref={element}/></div>{busy&&<div className="processing"><span className="spinner"/> {message}</div>}</div>
- <div className="status">{busy?'⏳ ':'✦ '}{message}</div></main>
+ <div className={'canvas-wrap'+(loaded&&zoomLevel>1.01?' canvas-zoomed':'')} ref={canvasWrap}>{!loaded&&<div className="empty"><div className="empty-icon"><ImagePlus size={40}/></div><h1>Edit text. Keep the look.</h1><p>Upload an image, tap detected text, then adjust the font and style using the tools below.</p><button className="primary big" onClick={()=>fileInput.current?.click()}><Upload size={19}/> Choose an image</button><p className="hint">PNG · JPG · WebP</p></div>}<div className={loaded?'canvas-visible':'canvas-hidden'}><canvas ref={element}/></div>{busy&&<div className="processing"><span className="spinner"/> {message}</div>}</div>
+ <div className="status">{busy?'⏳ ':'✦ '}{message}{loaded&&<span className="zoom-indicator"> · Zoom {Math.round(zoomLevel*100)}%{zoomLevel>1.01&&<button type="button" onClick={()=>{setCanvasZoom(1);if(canvasWrap.current){canvasWrap.current.scrollLeft=0;canvasWrap.current.scrollTop=0}}}>Reset zoom</button>}</span>}</div></main>
  <section className="bottom-editor">
  <nav className="toolstrip"><button onClick={()=>fileInput.current?.click()}><Upload size={19}/>Image</button><button onClick={detect} disabled={!loaded||busy}><ScanText size={19}/>Detect</button><button onClick={()=>addText()} disabled={!loaded}><Type size={19}/>Add text</button><button onClick={()=>restore(indexRef.current-1)} disabled={historyIndex<=0}><Undo2 size={19}/>Undo</button><button onClick={()=>restore(indexRef.current+1)} disabled={historyIndex>=history.length-1}><Redo2 size={19}/>Redo</button><button onClick={remove} disabled={!selected}><Trash2 size={19}/>Delete</button></nav>
  <nav className="panel-tabs">{(['font','style','position','tools'] as const).map(p=><button key={p} className={panel===p?'active':''} onClick={()=>setPanel(p)}>{p==='font'?'Font':p==='style'?'Style':p==='position'?'Position':'More tools'}</button>)}</nav>
