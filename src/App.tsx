@@ -4,6 +4,7 @@ import {createWorker} from 'tesseract.js';
 import {reconstructGlyphs} from './glyphReconstruction';
 import {changedSpan,spanBounds} from './textEditDiff';
 import {validOCRToken,isLikelyToolbar,cleanOCRLine} from './ocrFilter';
+import {makeLineReflowPatch} from './lineReflow';
 import {Upload,ScanText,Type,Download,Undo2,Redo2,Trash2,ImagePlus,Eye,EyeOff} from 'lucide-react';
 type Detection={text:string;left:number;top:number;width:number;height:number};
 export default function App(){
@@ -277,34 +278,38 @@ export default function App(){
  }
  async function applySentenceEdit(d:Detection,nextText:string){
   const diff=changedSpan(d.text,nextText);
-  // Applying an unchanged OCR sentence must never redraw its original pixels.
   if(!diff){setPendingRegion(null);setMessage('No changes made. Original pixels preserved.');return}
-  const original=diff.oldText;
-  // Preserve all untouched words as original image pixels. We only cover and
-  // redraw the modified span, not the whole OCR line.
-  if(original.trim().length){
-   const bounds=spanBounds(d.text,diff.start,diff.end,d.width);
-   const segment:Detection={text:original,left:d.left+bounds.left,top:d.top,width:bounds.width,height:d.height};
-   const layer=await createReplacement(segment,diff.newText);
-   if(layer instanceof IText){
-    // Keep edits within the original slot when possible to avoid overwriting
-    // adjacent original words. Longer edits may need manual repositioning.
-    const maxWidth=Math.max(bounds.width,Math.min(d.width-bounds.left,bounds.width*1.25));
-    if(layer.width*layer.scaleX>maxWidth&&layer.width>0)layer.set({scaleX:maxWidth/layer.width});
-    layer.setCoords();editor.current?.requestRenderAll();
+  const c=editor.current,img=source.current;
+  if(!c||!img)throw new Error('Image is not ready');
+  const bounds=spanBounds(d.text,diff.start,diff.end,d.width);
+  const segment:Detection={text:diff.oldText,left:d.left+bounds.left,top:d.top,width:bounds.width,height:d.height};
+  let layer:FabricImage|IText;
+  if(diff.oldText.length){
+   if(diff.newText.length)layer=await createReplacement(segment,diff.newText);
+   else{
+    // Deletion only: the reflow patch removes old letters and shifts the suffix.
+    layer=new IText('',{left:segment.left,top:segment.top,fontSize:Math.max(8,d.height),fill:'#000',selectable:false});
    }
-   setMessage('Only changed text replaced. Other words remain original pixels. Select the replacement to style it.');
   }else{
-   // Insertions do not erase any original letters. They are editable overlays
-   // and may require manual positioning if there is insufficient whitespace.
-   const bounds=spanBounds(d.text,diff.start,diff.start,d.width);
-   const c=editor.current!;
-   const t=new IText(diff.newText,{left:d.left+bounds.left,top:d.top-d.height*.1,fontFamily:'Arial',fontSize:Math.max(8,d.height),fill:'#000000',fontWeight:'normal',editable:true});
-   c.add(t);c.setActiveObject(t);c.requestRenderAll();setSelected(t);setValue(t.text||'');save();
-   setMessage('New text inserted without erasing surrounding words. Adjust its position if it overlaps.');
+   layer=new IText(diff.newText,{left:segment.left,top:segment.top-d.height*.1,fontFamily:'Arial',fontSize:Math.max(8,d.height),fill:'#000000',fontWeight:'normal',editable:true});
+   c.add(layer);c.setActiveObject(layer);setSelected(layer);setValue(layer.text||'');
   }
-  editor.current?.getObjects().filter(o=>o instanceof Rect&&(o as Rect & {ocrDetection?:Detection}).ocrDetection===d).forEach(o=>editor.current?.remove(o));
-  setPendingRegion(null);
+  const renderedWidth=diff.newText.length?layer.getScaledWidth():0;
+  const patch=makeLineReflowPatch(img,d,bounds.left,bounds.left+bounds.width,renderedWidth,c.width,c.height,sampleAppearance(d).background);
+  if(patch){
+   const shifted=new FabricImage(patch.canvas,{left:patch.left,top:patch.top,selectable:false,evented:false});
+   c.add(shifted);
+   // The patch clears the old word and moves the untouched suffix; the
+   // replacement must be painted above it.
+   if(diff.newText.length){
+    c.remove(layer);c.add(layer);c.setActiveObject(layer);
+   }
+   setMessage('Spacing adjusted: unchanged following letters moved by the width difference.');
+  }else{
+   setMessage('This line cannot be safely reflowed on its background or within image bounds. Position the replacement manually.');
+  }
+  c.getObjects().filter(o=>o instanceof Rect&&(o as Rect & {ocrDetection?:Detection}).ocrDetection===d).forEach(o=>c.remove(o));
+  c.requestRenderAll();save();setPendingRegion(null);
  }
  function styleRange(property:'fontWeight'|'fontStyle'|'underline'){
   if(!selected)return;
