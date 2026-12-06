@@ -3,6 +3,7 @@ import {Canvas,FabricImage,IText,Rect,FabricObject} from 'fabric';
 import {createWorker} from 'tesseract.js';
 import {reconstructGlyphs} from './glyphReconstruction';
 import {changedSpan,spanBounds} from './textEditDiff';
+import {validOCRToken,isLikelyToolbar,cleanOCRLine} from './ocrFilter';
 import {Upload,ScanText,Type,Download,Undo2,Redo2,Trash2,ImagePlus,Eye,EyeOff} from 'lucide-react';
 type Detection={text:string;left:number;top:number;width:number;height:number};
 export default function App(){
@@ -365,20 +366,27 @@ export default function App(){
    let n=0;
    if(lines.length){
      for(const line of lines){
-       if(!line.text.trim()||line.confidence<35)continue;
+       if(!line.text.trim()||line.confidence<45)continue;
+       const lineWords=words.filter(w=>w.bbox.x0>=line.bbox.x0-3&&w.bbox.x1<=line.bbox.x1+3&&w.bbox.y0<line.bbox.y1&&w.bbox.y1>line.bbox.y0);
+       if(isLikelyToolbar(lineWords)||(!lineWords.length&&isLikelyToolbar(line.text.trim().split(/\\s+/).map(text=>({text,confidence:line.confidence,bbox:line.bbox})))))continue;
+       const accepted=lineWords.filter(validOCRToken);
+       if(lineWords.length&&accepted.length===0)continue;
+       const cleaned=cleanOCRLine(line.text);
+       if(!cleaned)continue;
        const b=line.bbox;
-       markText({text:line.text.trim(),left:b.x0*sx,top:b.y0*sy,width:(b.x1-b.x0)*sx,height:(b.y1-b.y0)*sy});
+       markText({text:cleaned,left:b.x0*sx,top:b.y0*sy,width:(b.x1-b.x0)*sx,height:(b.y1-b.y0)*sy});
        n++;
      }
    }else{
      // Fallback: combine nearby OCR words into lines rather than separate letter objects.
      const groups:typeof words[]=[];
-     for(const word of words.filter(w=>w.text.trim()&&w.confidence>=45).sort((a,b)=>a.bbox.y0-b.bbox.y0||a.bbox.x0-b.bbox.x0)){
+     for(const word of words.filter(validOCRToken).sort((a,b)=>a.bbox.y0-b.bbox.y0||a.bbox.x0-b.bbox.x0)){
        const center=(word.bbox.y0+word.bbox.y1)/2;
        let group=groups.find(g=>g.length&&Math.abs((g[0].bbox.y0+g[0].bbox.y1)/2-center)<Math.max(8,(word.bbox.y1-word.bbox.y0)*.5));
        if(!group){group=[];groups.push(group)}group.push(word);
      }
      for(const group of groups){
+       if(isLikelyToolbar(group))continue;
        group.sort((a,b)=>a.bbox.x0-b.bbox.x0);
        const x0=Math.min(...group.map(w=>w.bbox.x0)),y0=Math.min(...group.map(w=>w.bbox.y0));
        const x1=Math.max(...group.map(w=>w.bbox.x1)),y1=Math.max(...group.map(w=>w.bbox.y1));
