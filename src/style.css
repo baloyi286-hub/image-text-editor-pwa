@@ -29,3 +29,9 @@
 .wa-fields{margin:14px 0;padding:14px;background:#1a2a21;border-radius:12px;display:grid;gap:10px;max-width:540px}
 .wa-fields label{display:grid;gap:5px;font-size:14px}
 .wa-fields input,.wa-fields textarea,.wa-fields select{width:100%;box-sizing:border-box;background:#f9faf9;color:#111;border-radius:6px;padding:9px}
+
+/* OCR detections are hit targets, not replacement artwork. */
+.wa-bubble.wa-detected{background:transparent;border-radius:0}
+.wa-bubble.wa-detected:not(.active){outline:1px dashed rgba(95,212,170,.35)}
+.wa-bubble.wa-detected.active{outline:2px solid #f9cb67}
+.wa-bubble.wa-detected .wa-body,.wa-bubble.wa-detected small{pointer-events:none}
