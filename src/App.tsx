@@ -1,3 +1,4 @@
+import WhatsAppEditor from './WhatsAppEditor';
 import {useEffect,useRef,useState} from 'react';
 import {Canvas,FabricImage,IText,Rect,FabricObject} from 'fabric';
 import {createWorker} from 'tesseract.js';
@@ -16,6 +17,7 @@ export default function App(){
  const setCanvasZoom=(next:number)=>{zoomRef.current=Math.min(5,Math.max(1,next));setZoomLevel(zoomRef.current);fitCanvas();};
 
  const editTextarea=useRef<HTMLTextAreaElement>(null);
+ const [workspaceTab,setWorkspaceTab]=useState<'image'|'whatsapp'>('image');
  const [textRange,setTextRange]=useState<{start:number;end:number}>({start:0,end:0});
  const [editableReplacement,setEditableReplacement]=useState(true);
  const [pendingRegion,setPendingRegion]=useState<Detection|null>(null);
@@ -441,7 +443,8 @@ export default function App(){
  function remove(){if(!selected)return;editor.current?.remove(selected);editor.current?.discardActiveObject();editor.current?.requestRenderAll();setSelected(null);save()}
  return <div className="app">
  <header><div className="brand"><span className="logo">T<span>.</span></span><div><strong>PixelType</strong><small>IMAGE TEXT STUDIO</small></div></div><div className="header-actions"><button onClick={()=>fileInput.current?.click()}><ImagePlus size={17}/> <span className="desktop-label">New image</span></button><button className="primary" onClick={exportImage} disabled={!loaded}><Download size={17}/> Export</button></div></header>
- <div className="workspace">
+ <nav className="workspace-tabs"><button className={workspaceTab==='image'?'active':''} onClick={()=>setWorkspaceTab('image')}>Image text editor</button><button className={workspaceTab==='whatsapp'?'active':''} onClick={()=>setWorkspaceTab('whatsapp')}>WhatsApp screenshots</button></nav>
+ {workspaceTab==='whatsapp'?<WhatsAppEditor/>:<div className="workspace">
  <main className="stage"><div className="stagebar"><span>{loaded?'EDIT IMAGE':'CANVAS'}</span><span>{loaded?editor.current?.width+' × '+editor.current?.height+' px':'Original quality preserved'}</span></div><div className="upload-feedback" role="status" aria-live="polite">{busy?'⏳ ':loaded?'✓ ':'ⓘ '}{message}</div>
  <div className={'canvas-wrap'+(loaded&&zoomLevel>1.01?' canvas-zoomed':'')} ref={canvasWrap}>{!loaded&&<div className="empty"><div className="empty-icon"><ImagePlus size={40}/></div><h1>Edit text. Keep the look.</h1><p>Upload an image, tap detected text, then adjust the font and style using the tools below.</p><button className="primary big" onClick={()=>fileInput.current?.click()}><Upload size={19}/> Choose an image</button><p className="hint">PNG · JPG · WebP</p></div>}<div className={loaded?'canvas-visible':'canvas-hidden'}><canvas ref={element}/></div>{busy&&<div className="processing"><span className="spinner"/> {message}</div>}</div>
  <div className="status">{busy?'⏳ ':'✦ '}{message}{loaded&&<span className="zoom-indicator"> · Zoom {Math.round(zoomLevel*100)}%{zoomLevel>1.01&&<button type="button" onClick={()=>{setCanvasZoom(1);if(canvasWrap.current){canvasWrap.current.scrollLeft=0;canvasWrap.current.scrollTop=0}}}>Reset zoom</button>}</span>}</div></main>
