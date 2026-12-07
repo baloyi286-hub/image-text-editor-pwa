@@ -89,8 +89,8 @@ export default function WhatsAppEditor(){
   {notice&&<p role="status" className="wa-note">{notice}</p>}
   {image&&<div className="wa-viewport"><div className="wa-stage" ref={stage} style={{aspectRatio:dimensions.w+'/'+dimensions.h}}>
    <img src={image} alt="WhatsApp screenshot" draggable={false}/>
-   {bubbles.map(b=><div key={b.id} className={'wa-bubble '+b.side+(b.detected?' wa-detected':'')+(active===b.id?' active':'')}
-    style={{left:b.x/dimensions.w*100+'%',top:b.y/dimensions.h*100+'%',width:b.width/dimensions.w*100+'%',fontSize:dimensions.w/740*29+'px'}}
+   {bubbles.map(b=><div key={b.id} className={'wa-bubble '+b.side+(b.detected?' wa-detected':'')+(b.detected&&(b.text!==b.originalText||b.time!==b.originalTime||!!b.reply)?' wa-edited':'')+(active===b.id?' active':'')}
+    style={{left:b.x/dimensions.w*100+'%',top:b.y/dimensions.h*100+'%',width:b.width/dimensions.w*100+'%',fontSize:dimensions.w/740*29+'px',backgroundColor:b.detected&&(b.text!==b.originalText||b.time!==b.originalTime||!!b.reply)?b.color:undefined}}
     onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);setActive(b.id);drag.current={id:b.id,startX:e.clientX,startY:e.clientY,x:b.x,y:b.y}}}
     onPointerMove={e=>{const d=drag.current;if(!d||d.id!==b.id||!stage.current)return;const rect=stage.current.getBoundingClientRect();const scale=dimensions.w/rect.width;patch(b.id,{x:Math.max(0,Math.min(dimensions.w-b.width,d.x+(e.clientX-d.startX)*scale)),y:Math.max(0,Math.min(dimensions.h-40,d.y+(e.clientY-d.startY)*scale))})}}
     onPointerUp={()=>drag.current=null} onPointerCancel={()=>drag.current=null}>
