@@ -1,13 +1,33 @@
+import {detectWhatsAppBubbles} from './whatsAppDetection';
 import {useRef,useState} from 'react';
-type Bubble={id:number;side:'sender'|'receiver';text:string;time:string;reply:string;width:number;x:number;y:number};
+type Bubble={id:number;side:'sender'|'receiver';text:string;time:string;reply:string;width:number;x:number;y:number;originalHeight?:number;detected?:boolean};
 export default function WhatsAppEditor(){
  const [image,setImage]=useState<string>(''),[dimensions,setDimensions]=useState({w:740,h:1600});
  const [bubbles,setBubbles]=useState<Bubble[]>([]),[active,setActive]=useState<number|null>(null);
  const [replyTo,setReplyTo]=useState('');
+ const [detecting,setDetecting]=useState(false);
+ const [notice,setNotice]=useState('');
+ const [reflow,setReflow]=useState(true);
  const stage=useRef<HTMLDivElement>(null);
  const nextId=useRef(1);
  const selected=bubbles.find(b=>b.id===active);
- const patch=(id:number,change:Partial<Bubble>)=>setBubbles(prev=>prev.map(b=>b.id===id?{...b,...change}:b));
+ const measureHeight=(b:Bubble)=>{const scale=dimensions.w/740,fs=29*scale,lh=38*scale,pad=20*scale;const approx=Math.max(1,Math.floor((b.width-2*pad)/(fs*.54)));const lines=b.text.split('\n').reduce((sum,p)=>sum+Math.max(1,Math.ceil(p.length/approx)),0);return Math.max(76*scale,(b.reply?68*scale:0)+pad+lines*lh+33*scale)};
+ const patch=(id:number,change:Partial<Bubble>)=>setBubbles(prev=>{
+  const before=prev.find(b=>b.id===id);if(!before)return prev;
+  const after={...before,...change};
+  const delta=measureHeight(after)-measureHeight(before);
+  return prev.map(b=>b.id===id?after:reflow&&b.y>before.y?{...b,y:Math.max(0,b.y+delta)}:b);
+ });
+ const detectExisting=async()=>{
+  if(!image)return;setDetecting(true);setNotice('Scanning message bubbles and reading their text…');
+  try{
+   const img=new Image();img.src=image;await img.decode();
+   const found=await detectWhatsAppBubbles(img);
+   const mapped:Bubble[]=found.map(b=>({id:nextId.current++,side:b.side,text:b.text,time:b.time,reply:'',width:b.width,x:b.x,y:b.y,originalHeight:b.height,detected:true}));
+   setBubbles(mapped);setActive(null);
+   setNotice(found.length+' existing bubbles detected. Review each result; detection can miss bubbles or misread text.');
+  }catch(e){setNotice('Detection failed: '+(e instanceof Error?e.message:String(e)))}finally{setDetecting(false)}
+ };
  const add=(side:'sender'|'receiver')=>{
   const width=Math.round(dimensions.w*.65);
   const id=nextId.current++;
@@ -24,6 +44,7 @@ export default function WhatsAppEditor(){
   const ctx=canvas.getContext('2d');if(!ctx)return;ctx.drawImage(bg,0,0,canvas.width,canvas.height);
   const scale=dimensions.w/740;
   for(const b of bubbles){
+   if(b.detected){const y0=Math.max(0,b.y),height=b.originalHeight||measureHeight(b);ctx.fillStyle='#141717';ctx.fillRect(b.x-3,y0-3,b.width+6,height+6)}
    const fs=29*scale,pad=20*scale,lh=38*scale,replyHeight=b.reply?68*scale:0;
    ctx.font=fs+'px Arial';
    const max=b.width-2*pad;const lines:string[]=[];
@@ -46,8 +67,11 @@ export default function WhatsAppEditor(){
  return <section className="wa-editor">
   <div className="wa-tools"><label className="wa-upload">Upload WhatsApp screenshot<input type="file" accept="image/*" onChange={e=>upload(e.target.files?.[0])}/></label>
    <button disabled={!image} onClick={()=>add('sender')}>+ Sent bubble</button><button disabled={!image} onClick={()=>add('receiver')}>+ Received bubble</button>
+   <button disabled={!image||detecting} onClick={detectExisting}>{detecting?'Detecting…':'Detect existing bubbles'}</button>
    <button disabled={!image} onClick={exportPNG}>Export PNG</button></div>
-  <p className="wa-note">Add editable message bubbles over your screenshot. Drag to position. Existing screenshot messages remain pixels; automatic replacement of existing bubbles is not yet supported.</p>
+  <p className="wa-note">Detect existing bubbles to edit their text and times, or add new ones. Text changes can move subsequent editable bubbles. Detected regions are covered with a solid dark fill, so patterned backgrounds may require manual cleanup.</p>
+  <label className="wa-note"><input type="checkbox" checked={reflow} onChange={e=>setReflow(e.target.checked)}/> Automatically move following editable bubbles when text height changes</label>
+  {notice&&<p role="status" className="wa-note">{notice}</p>}
   {image&&<div className="wa-viewport"><div className="wa-stage" ref={stage} style={{aspectRatio:dimensions.w+'/'+dimensions.h}}>
    <img src={image} alt="WhatsApp screenshot" draggable={false}/>
    {bubbles.map(b=><div key={b.id} className={'wa-bubble '+b.side+(active===b.id?' active':'')}
@@ -59,6 +83,7 @@ export default function WhatsAppEditor(){
     <div className="wa-body">{b.text}</div><small>{b.time}</small></div>)}
   </div></div>}
   {selected&&<div className="wa-fields"><h3>Edit message bubble</h3>
+   {selected.detected&&<p className="wa-note">Detected from screenshot — check OCR text and adjust position or width if needed.</p>}
    <label>Message text<textarea rows={3} value={selected.text} onChange={e=>patch(selected.id,{text:e.target.value})}/></label>
    <label>Time<input type="time" value={selected.time} onChange={e=>patch(selected.id,{time:e.target.value})}/></label>
    <label>Bubble width <input type="range" min={dimensions.w*.3} max={dimensions.w*.9} value={selected.width} onChange={e=>{const width=Number(e.target.value);patch(selected.id,{width,x:Math.min(selected.x,dimensions.w-width)})}}/></label>
