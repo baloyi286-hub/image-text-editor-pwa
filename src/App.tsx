@@ -460,5 +460,5 @@ export default function App(){
  {panel==='tools'&&<div className="control-grid"><button onClick={cover}>Cover behind text</button><button className="danger" onClick={remove}>Delete text layer</button></div>}
  </div>:<div className="editor-hint">Tap Detect, then select text in your image to edit it. Font and styling options will appear here.</div>}
  <div className="extra-tools"><label><input type="checkbox" checked={aiEnabled} onChange={e=>setAiEnabled(e.target.checked)} disabled={!import.meta.env.VITE_AI_API_URL}/> AI background restoration {import.meta.env.VITE_AI_API_URL?'':'(not connected)'}</label><button onClick={()=>setShowOriginal(!showOriginal)} disabled={!loaded}>{showOriginal?<Eye size={15}/>:<EyeOff size={15}/>} Original visible</button></div>
- </section></div>
+ </section></div>}
  <input ref={fileInput} hidden type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const chosen=e.currentTarget.files?.[0];e.currentTarget.value='';void upload(chosen)}}/></div>}
